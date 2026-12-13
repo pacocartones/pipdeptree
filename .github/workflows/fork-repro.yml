@@ -25,16 +25,12 @@ jobs:
       - run: git log -1 --format='tested %H'
       - name: Compare the release with the head
         run: |
-          cd "$RUNNER_TEMP"
+          set -x
           mkdir -p site/alpha-1.dist-info site/beta-1.dist-info
           printf '%s\n' 'Metadata-Version: 2.1' 'Name: alpha' 'Version: 1' 'Requires-Python: >=3.10' > site/alpha-1.dist-info/METADATA
           printf '%s\n' 'Metadata-Version: 2.1' 'Name: beta' 'Version: 1' 'Requires-Python: ==3.13.*' > site/beta-1.dist-info/METADATA
-          for source in pipdeptree==4.2.21 "$GITHUB_WORKSPACE"; do
-            echo "=== $source"
-            uvx --from "$source" pipdeptree --path site --warn silence --summary -o json | jq -r .min_requires_python
-          done
+          uvx --from pipdeptree==4.2.21 pipdeptree --path site --warn silence --summary -o json | jq -r .min_requires_python
+          uvx --from . pipdeptree --path site --warn silence --summary -o json | jq -r .min_requires_python
           rm -r site/alpha-1.dist-info
-          for source in pipdeptree==4.2.21 "$GITHUB_WORKSPACE"; do
-            echo "=== beta alone, $source"
-            uvx --from "$source" pipdeptree --path site --warn silence --summary -o json | jq -r .min_requires_python
-          done
+          uvx --from pipdeptree==4.2.21 pipdeptree --path site --warn silence --summary -o json | jq -r .min_requires_python
+          uvx --from . pipdeptree --path site --warn silence --summary -o json | jq -r .min_requires_python
