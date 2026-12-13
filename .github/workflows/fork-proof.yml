@@ -1,0 +1,149 @@
+name: fork-proof
+run-name: proof ${{ inputs.ref }}
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Full sha to test
+        required: true
+      base_ref:
+        description: Full sha of the base (recorded only)
+        default: ""
+      filter:
+        description: cargo test name for the repeated targeted run
+        required: true
+      full:
+        description: Also run the rust job of the project, the docs and Python suites, the hooks and the news check
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  targeted:
+    runs-on: ubuntu-26.04
+    env:
+      PYTHONPATH: ${{ github.workspace }}/.python-packages
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          version: latest-known
+          python-version: "3.15"
+          enable-cache: false
+      - run: git log -1 --format='tested %H'
+      - run: uv pip install --target .python-packages --preview-features pylock --require-hashes -r pylock.toml
+      - run: cargo test --no-default-features --test public_api --no-run
+      - name: Named tests, ten times
+        env:
+          FILTER: ${{ inputs.filter }}
+        run: |
+          passed=0
+          for i in $(seq 10); do
+            if cargo test --no-default-features --test public_api -- "$FILTER"; then passed=$((passed + 1)); fi
+          done
+          echo "passed $passed of 10"
+          test "$passed" = 10
+      - name: Summary tests
+        if: ${{ !cancelled() }}
+        run: cargo test --no-default-features --test public_api -- summar
+  rust:
+    if: ${{ inputs.full }}
+    runs-on: ubuntu-26.04
+    env:
+      PYTHONPATH: ${{ github.workspace }}/.python-packages
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          version: latest-known
+          python-version: "3.15"
+          enable-cache: false
+      - run: git log -1 --format='tested %H'
+      - run: sudo apt-get update && sudo apt-get install graphviz -y
+      - run: uv pip install --target .python-packages --preview-features pylock --require-hashes -r pylock.toml
+      - run: cargo fmt --all --check
+      - run: cargo clippy --all-targets --all-features -- -D warnings
+      - uses: taiki-e/install-action@v2.90.11
+        with:
+          tool: cargo-llvm-cov
+      - run: cargo llvm-cov --no-default-features --test public_api --fail-under-lines 100 --fail-under-functions 100
+  tox:
+    if: ${{ inputs.full }}
+    name: tox ${{ matrix.env }}
+    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        env: ["3.15", "3.11", type, docs, pkg_meta]
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          version: latest-known
+          python-version: "3.15"
+          enable-cache: false
+      - run: git log -1 --format='tested %H'
+      - run: sudo apt-get update && sudo apt-get install graphviz -y
+      - run: uv tool install --python-preference only-managed --python 3.15 tox --with tox-uv
+      - if: matrix.env == '3.11'
+        run: uv python install --python-preference only-managed 3.11
+      - env:
+          TOXENV_NAME: ${{ matrix.env }}
+        run: tox run -vv --notest --skip-missing-interpreters false -e "$TOXENV_NAME"
+      - env:
+          TOXENV_NAME: ${{ matrix.env }}
+          DIFF_AGAINST: HEAD
+          PYTEST_ADDOPTS: "-vv --color=no"
+        run: tox run --skip-pkg-install -e "$TOXENV_NAME"
+  hooks:
+    if: ${{ inputs.full }}
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          version: latest-known
+          python-version: "3.15"
+          enable-cache: false
+      - run: git log -1 --format='tested %H'
+      - uses: tox-dev/github-workflows/install-locked-tools@b9f1edf8ded87a4b7cf02bf504b23b3deac0309f
+        with:
+          groups: release-prepare
+          venv: ${{ runner.temp }}/release-tools
+      - uses: tox-dev/github-workflows/cooled-prek@b9f1edf8ded87a4b7cf02bf504b23b3deac0309f
+        with:
+          args: run --all-files --show-diff-on-failure
+  news:
+    if: ${{ inputs.full }}
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          version: latest-known
+          python-version: "3.15"
+          enable-cache: false
+      - uses: tox-dev/github-workflows/install-locked-tools@b9f1edf8ded87a4b7cf02bf504b23b3deac0309f
+        with:
+          groups: release-news
+          venv: ${{ runner.temp }}/release-tools
+      - run: release-creator validate-news --base main
