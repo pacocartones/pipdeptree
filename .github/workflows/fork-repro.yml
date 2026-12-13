@@ -1,0 +1,40 @@
+name: fork-repro
+run-name: repro ${{ inputs.ref }}
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Full sha to compare with the release
+        required: true
+permissions:
+  contents: read
+jobs:
+  repro:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          version: latest-known
+          python-version: "3.15"
+          enable-cache: false
+      - run: git log -1 --format='tested %H'
+      - name: Compare the release with the head
+        run: |
+          cd "$RUNNER_TEMP"
+          mkdir -p site/alpha-1.dist-info site/beta-1.dist-info
+          printf '%s\n' 'Metadata-Version: 2.1' 'Name: alpha' 'Version: 1' 'Requires-Python: >=3.10' > site/alpha-1.dist-info/METADATA
+          printf '%s\n' 'Metadata-Version: 2.1' 'Name: beta' 'Version: 1' 'Requires-Python: ==3.13.*' > site/beta-1.dist-info/METADATA
+          for source in pipdeptree==4.2.21 "$GITHUB_WORKSPACE"; do
+            echo "=== $source"
+            uvx --from "$source" pipdeptree --path site --warn silence --summary -o json | jq -r .min_requires_python
+          done
+          rm -r site/alpha-1.dist-info
+          for source in pipdeptree==4.2.21 "$GITHUB_WORKSPACE"; do
+            echo "=== beta alone, $source"
+            uvx --from "$source" pipdeptree --path site --warn silence --summary -o json | jq -r .min_requires_python
+          done
