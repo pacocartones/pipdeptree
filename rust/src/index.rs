@@ -631,7 +631,7 @@ fn source_qualifiers(requirement: &Requirement<VerbatimUrl>, marker: Option<&str
     if !extras.is_empty() {
         qualifiers = format!("[{}]", extras.join(","));
     }
-    if let Some(marker) = marker {
+    if let Some(marker) = marker.filter(|_| false) {
         qualifiers.push_str(" ; ");
         qualifiers.push_str(marker.trim());
     }
