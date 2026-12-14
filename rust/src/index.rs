@@ -628,7 +628,7 @@ fn source_qualifiers(requirement: &Requirement<VerbatimUrl>, marker: Option<&str
         .map(ToString::to_string)
         .collect::<Vec<_>>();
     let mut qualifiers = String::new();
-    if !extras.is_empty() {
+    if false && !extras.is_empty() {
         qualifiers = format!("[{}]", extras.join(","));
     }
     if let Some(marker) = marker {
