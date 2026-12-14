@@ -623,20 +623,21 @@ fn with_marker(requirement: &Requirement<VerbatimUrl>, marker: Option<&str>) -> 
 
 // The resolver finds a source by name, so the extras and the marker go on the dependency.
 fn source_qualifiers(requirement: &Requirement<VerbatimUrl>, marker: Option<&str>) -> String {
-    let extras = requirement
+    let names = requirement
         .extras
         .iter()
         .map(ToString::to_string)
-        .collect::<Vec<_>>();
-    let mut qualifiers = String::new();
-    if !extras.is_empty() {
-        qualifiers = format!("[{}]", extras.join(","));
-    }
-    if let Some(marker) = marker {
-        qualifiers.push_str(" ; ");
-        qualifiers.push_str(marker.trim());
-    }
-    qualifiers
+        .collect::<Vec<_>>()
+        .join(",");
+    let extras = if names.is_empty() {
+        names
+    } else {
+        format!("[{names}]")
+    };
+    marker.map_or_else(
+        || extras.clone(),
+        |marker| format!("{extras} ; {}", marker.trim()),
+    )
 }
 
 fn translate_source(raw: &str, base: &Path, inputs: &mut Inputs) -> Result<(), Error> {
