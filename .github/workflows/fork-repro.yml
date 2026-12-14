@@ -15,8 +15,6 @@ jobs:
   repro:
     runs-on: ubuntu-26.04
     env:
-      REQUESTS: git+https://github.com/psf/requests.git@6e83187b8feb273ed4c6cdab5efd8d54901dfab3
-      IDNA: git+https://github.com/kjd/idna.git@1b8800a4d0c76126ab2d3e28c7e62f567cbe69f8
       RELEASE: ${{ inputs.release }}
     steps:
       - uses: actions/checkout@v7.0.1
@@ -30,54 +28,15 @@ jobs:
           python-version: "3.15"
           enable-cache: false
       - run: git log -1 --format='tested %H'
-      - name: Resolver alone, hand-written projects
-        working-directory: ${{ runner.temp }}
+      - name: Literal commands of the pull request bodies
         run: |
-          tree() { uvx -q --from "pipdeptree==$RELEASE" pipdeptree from-index "$@" || echo "exit $?"; }
-          write() {
-            printf '%s\n' '[project]' 'name = "probe"' 'version = "0"' "dependencies = [$2]" > probe.toml
-            case $1 in
-              allow) printf '%s\n' '[tool.nab.vcs]' 'policy = "allow"' 'allowed-schemes = ["git+https"]' >> probe.toml ;;
-              repos) printf '%s\n' '[tool.nab.vcs]' 'policy = "allow"' 'allowed-schemes = ["git+https"]' \
-                'allowed-repos = ["git+https://github.com/psf/requests.git"]' >> probe.toml ;;
-            esac
-            printf '%s\n' '[[tool.nab.vcs-sources]]' 'name = "requests"' "url = \"$REQUESTS\"" \
-              '[[tool.nab.package-rules]]' 'match = ["requests"]' 'build-policy = "build-remote"' >> probe.toml
-          }
-          for policy in allow repos declared; do
-            for dependencies in '"requests"' '"requests[socks]"' '"requests ; python_version < \"3\"", "idna"'; do
-              echo "### $policy: $dependencies"
-              write "$policy" "$dependencies"
-              tree --pyproject probe.toml
-            done
-          done
-          mkdir -p demo/demo
-          touch demo/demo/__init__.py
-          printf '%s\n' '[project]' 'name = "demo"' 'version = "1"' 'dependencies = ["certifi"]' \
-            '[project.optional-dependencies]' 'socks = ["pysocks"]' \
-            '[build-system]' 'requires = ["setuptools"]' 'build-backend = "setuptools.build_meta"' > demo/pyproject.toml
-          for dependencies in '"demo"' '"demo[socks]"' '"demo ; python_version < \"3\"", "idna"'; do
-            echo "### local: $dependencies"
-            printf '%s\n' '[project]' 'name = "probe"' 'version = "0"' "dependencies = [$dependencies]" \
-              '[[tool.nab.local-sources]]' 'name = "demo"' "path = \"$PWD/demo\"" > probe.toml
-            tree --pyproject probe.toml
-          done
-      - name: Release and head
-        if: ${{ !cancelled() }}
-        working-directory: ${{ runner.temp }}
-        run: |
+          set -x
           printf '%s\n' '# wheels live in C:\wheels\' idna > requirements.txt
-          compare() {
-            echo "### $*"
-            echo "--- release"
-            uvx -q --from "pipdeptree==$RELEASE" pipdeptree from-index "$@" || echo "exit $?"
-            echo "--- head"
-            uvx -q --from "$GITHUB_WORKSPACE" pipdeptree from-index "$@" || echo "exit $?"
-          }
-          compare "requests @ $REQUESTS"
-          compare "requests[socks] @ $REQUESTS"
-          compare "idna @ $IDNA ; python_version < '3'" certifi
-          compare "demo @ file://$PWD/demo"
-          compare "demo[socks] @ file://$PWD/demo"
-          compare "demo @ file://$PWD/demo ; python_version < '3'" idna
-          compare --requirements requirements.txt certifi
+          uvx -q --from "pipdeptree==$RELEASE" pipdeptree from-index --requirements requirements.txt certifi
+          uvx -q --from . pipdeptree from-index --requirements requirements.txt certifi
+          mkdir demo
+          printf '%s\n' '[project]' 'name = "demo"' 'version = "1"' 'dependencies = ["certifi"]' '[project.optional-dependencies]' 'socks = ["pysocks"]' > demo/pyproject.toml
+          uvx -q --from "pipdeptree==$RELEASE" pipdeptree from-index "demo[socks] @ file:demo"
+          uvx -q --from . pipdeptree from-index "demo[socks] @ file:demo"
+          uvx -q --from "pipdeptree==$RELEASE" pipdeptree from-index "demo @ file:demo ; python_version < '3'" idna
+          uvx -q --from . pipdeptree from-index "demo @ file:demo ; python_version < '3'" idna
