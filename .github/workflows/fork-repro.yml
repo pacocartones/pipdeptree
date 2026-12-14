@@ -28,15 +28,29 @@ jobs:
           python-version: "3.15"
           enable-cache: false
       - run: git log -1 --format='tested %H'
-      - name: Literal commands of the pull request bodies
+      - name: Pinned git requirements, release and head
         run: |
-          set -x
-          printf '%s\n' '# wheels live in C:\wheels\' idna > requirements.txt
-          uvx -q --from "pipdeptree==$RELEASE" pipdeptree from-index --requirements requirements.txt certifi
-          uvx -q --from . pipdeptree from-index --requirements requirements.txt certifi
-          mkdir demo
-          printf '%s\n' '[project]' 'name = "demo"' 'version = "1"' 'dependencies = ["certifi"]' '[project.optional-dependencies]' 'socks = ["pysocks"]' > demo/pyproject.toml
-          uvx -q --from "pipdeptree==$RELEASE" pipdeptree from-index "demo[socks] @ file:demo"
-          uvx -q --from . pipdeptree from-index "demo[socks] @ file:demo"
-          uvx -q --from "pipdeptree==$RELEASE" pipdeptree from-index "demo @ file:demo ; python_version < '3'" idna
-          uvx -q --from . pipdeptree from-index "demo @ file:demo ; python_version < '3'" idna
+          FLASK=git+https://github.com/pallets/flask.git@22d924701a6ae2e4cd01e9a15bbaf3946094af65
+          REQUESTS=git+https://github.com/psf/requests.git@6e83187b8feb273ed4c6cdab5efd8d54901dfab3
+          tree() {
+            echo "### $*"
+            echo "--- release"
+            uvx -q --from "pipdeptree==$RELEASE" pipdeptree from-index "$@" || echo "exit $?"
+            echo "--- head"
+            uvx -q --from . pipdeptree from-index "$@" || echo "exit $?"
+          }
+          printf '%s\n' "-e $FLASK#egg=flask" > editable.txt
+          tree "flask @ $FLASK"
+          tree --requirements editable.txt
+          tree "flask[async] @ $FLASK" --depth 1
+          tree "flask @ $FLASK ; python_version < '3'" idna
+          tree "requests @ $REQUESTS" 2>&1 | grep -vE "^ *[*!]|Warning|^ +(Please|By|See|or your|License|corresp|dist|_|self)|^ *$"
+      - name: Listed allowed-repos, hand-written project
+        if: ${{ !cancelled() }}
+        run: |
+          printf '%s\n' '[project]' 'name = "probe"' 'version = "0"' 'dependencies = ["flask"]' \
+            '[tool.nab.vcs]' 'policy = "allow"' 'allowed-schemes = ["git+https"]' \
+            'allowed-repos = ["https://github.com/pallets/flask.git"]' \
+            '[[tool.nab.vcs-sources]]' 'name = "flask"' \
+            'url = "git+https://github.com/pallets/flask.git@22d924701a6ae2e4cd01e9a15bbaf3946094af65"' > "$RUNNER_TEMP/probe.toml"
+          uvx -q --from "pipdeptree==$RELEASE" pipdeptree from-index --pyproject "$RUNNER_TEMP/probe.toml" || echo "exit $?"
