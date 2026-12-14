@@ -1566,6 +1566,47 @@ fn coalesces_repeated_local_projects(
 }
 
 #[rstest]
+#[case::git(
+    "demo[feature] @ git+https://example.com/demo.git@0123456789abcdef0123456789abcdef01234567 ; python_version >= '3.10'",
+    &["demo[feature] ; python_version >= '3.10'"]
+)]
+#[case::git_extras(
+    "demo[first,second] @ git+https://example.com/demo.git@0123456789abcdef0123456789abcdef01234567",
+    &["demo[first,second]"]
+)]
+#[case::git_marker(
+    "demo @ git+https://example.com/demo.git@0123456789abcdef0123456789abcdef01234567 ; python_version < '3'",
+    &["demo ; python_version < '3'"]
+)]
+#[case::local(
+    "local[feature] @ file:pkg ; python_version >= '3.10'",
+    &["local[feature] ; python_version >= '3.10'"]
+)]
+#[case::repeated_local(
+    "file:pkg\nlocal[feature] @ file:pkg\nlocal @ file:pkg",
+    &["local", "local[feature]"]
+)]
+fn keeps_the_extras_and_marker_of_a_source(
+    file_url_projects: FileUrlProjects,
+    #[case] template: &str,
+    #[case] dependencies: &[&str],
+) {
+    let requirements = file_url_projects.write_requirements(template);
+    let output = file_url_projects.resolve(&requirements);
+
+    let capture = fs::read_to_string(file_url_projects.capture()).unwrap();
+    let project: Value = toml::from_str(capture.split_once("--- indexes ---").unwrap().0).unwrap();
+    assert_eq!(
+        (
+            output.code,
+            output.stderr.as_str(),
+            &project["project"]["dependencies"]
+        ),
+        (0, "", &json!(dependencies))
+    );
+}
+
+#[rstest]
 #[case::bare("file://example.com{abs}")]
 #[case::editable("-e file://example.com{abs}")]
 #[case::named("local @ file://example.com{abs}")]
