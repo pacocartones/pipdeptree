@@ -425,8 +425,7 @@ fn parse_requirements_file(
             location.line = index + 1;
         }
         let line = raw_line.trim();
-        // pip never continues a comment line.
-        if line.ends_with('\\') && !line.starts_with('#') {
+        if line.ends_with('\\') {
             logical.push_str(line.trim_end_matches('\\').trim_end());
             logical.push(' ');
             continue;
