@@ -33,18 +33,35 @@ jobs:
       - name: Resolver alone, hand-written projects
         working-directory: ${{ runner.temp }}
         run: |
-          set -x
+          tree() { uvx -q --from "pipdeptree==$RELEASE" pipdeptree from-index "$@" || echo "exit $?"; }
           write() {
-            printf '%s\n' '[project]' 'name = "probe"' 'version = "0"' "dependencies = [$1]" \
-              '[tool.nab.vcs]' 'policy = "allow"' 'allowed-schemes = ["git+https"]' \
-              '[[tool.nab.vcs-sources]]' 'name = "requests"' "url = \"$REQUESTS\"" \
-              '[[tool.nab.package-rules]]' 'match = ["requests"]' 'build-policy = "build-remote"' > probe.toml
+            printf '%s\n' '[project]' 'name = "probe"' 'version = "0"' "dependencies = [$2]" > probe.toml
+            case $1 in
+              allow) printf '%s\n' '[tool.nab.vcs]' 'policy = "allow"' 'allowed-schemes = ["git+https"]' >> probe.toml ;;
+              repos) printf '%s\n' '[tool.nab.vcs]' 'policy = "allow"' 'allowed-schemes = ["git+https"]' \
+                'allowed-repos = ["git+https://github.com/psf/requests.git"]' >> probe.toml ;;
+            esac
+            printf '%s\n' '[[tool.nab.vcs-sources]]' 'name = "requests"' "url = \"$REQUESTS\"" \
+              '[[tool.nab.package-rules]]' 'match = ["requests"]' 'build-policy = "build-remote"' >> probe.toml
           }
-          write '"requests[socks]"'
-          uvx --from "pipdeptree==$RELEASE" pipdeptree from-index --pyproject probe.toml || echo "exit $?"
-          write '"requests ; python_version < \"3\"", "idna"'
-          uvx --from "pipdeptree==$RELEASE" pipdeptree from-index --pyproject probe.toml || echo "exit $?"
-          uvx --from "pipdeptree==$RELEASE" --with pip python -c 'from importlib.metadata import version as v; print("nab", v("nab"), "nab-project", v("nab-project"))'
+          for policy in allow repos declared; do
+            for dependencies in '"requests"' '"requests[socks]"' '"requests ; python_version < \"3\"", "idna"'; do
+              echo "### $policy: $dependencies"
+              write "$policy" "$dependencies"
+              tree --pyproject probe.toml
+            done
+          done
+          mkdir -p demo/demo
+          touch demo/demo/__init__.py
+          printf '%s\n' '[project]' 'name = "demo"' 'version = "1"' 'dependencies = ["certifi"]' \
+            '[project.optional-dependencies]' 'socks = ["pysocks"]' \
+            '[build-system]' 'requires = ["setuptools"]' 'build-backend = "setuptools.build_meta"' > demo/pyproject.toml
+          for dependencies in '"demo"' '"demo[socks]"' '"demo ; python_version < \"3\"", "idna"'; do
+            echo "### local: $dependencies"
+            printf '%s\n' '[project]' 'name = "probe"' 'version = "0"' "dependencies = [$dependencies]" \
+              '[[tool.nab.local-sources]]' 'name = "demo"' "path = \"$PWD/demo\"" > probe.toml
+            tree --pyproject probe.toml
+          done
       - name: Release and head
         if: ${{ !cancelled() }}
         working-directory: ${{ runner.temp }}
@@ -57,6 +74,10 @@ jobs:
             echo "--- head"
             uvx -q --from "$GITHUB_WORKSPACE" pipdeptree from-index "$@" || echo "exit $?"
           }
+          compare "requests @ $REQUESTS"
           compare "requests[socks] @ $REQUESTS"
           compare "idna @ $IDNA ; python_version < '3'" certifi
+          compare "demo @ file://$PWD/demo"
+          compare "demo[socks] @ file://$PWD/demo"
+          compare "demo @ file://$PWD/demo ; python_version < '3'" idna
           compare --requirements requirements.txt certifi
