@@ -49,7 +49,7 @@ jobs:
           test "$passed" = 10
       - name: Index tests
         if: ${{ !cancelled() }}
-        run: cargo test --no-default-features --test public_api -- index::
+        run: cargo test --no-default-features --test public_api -- index
   rust:
     if: ${{ inputs.full }}
     runs-on: ubuntu-26.04
