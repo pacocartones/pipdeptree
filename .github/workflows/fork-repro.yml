@@ -6,11 +6,18 @@ on:
       ref:
         description: Full sha to compare with the release
         required: true
+      release:
+        description: Released version to compare with
+        default: "4.2.22"
 permissions:
   contents: read
 jobs:
   repro:
     runs-on: ubuntu-26.04
+    env:
+      REQUESTS: git+https://github.com/psf/requests.git@6e83187b8feb273ed4c6cdab5efd8d54901dfab3
+      IDNA: git+https://github.com/kjd/idna.git@1b8800a4d0c76126ab2d3e28c7e62f567cbe69f8
+      RELEASE: ${{ inputs.release }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -23,14 +30,33 @@ jobs:
           python-version: "3.15"
           enable-cache: false
       - run: git log -1 --format='tested %H'
-      - name: Compare the release with the head
+      - name: Resolver alone, hand-written projects
+        working-directory: ${{ runner.temp }}
         run: |
           set -x
-          mkdir -p site/alpha-1.dist-info site/beta-1.dist-info
-          printf '%s\n' 'Metadata-Version: 2.1' 'Name: alpha' 'Version: 1' 'Requires-Python: >=3.10' > site/alpha-1.dist-info/METADATA
-          printf '%s\n' 'Metadata-Version: 2.1' 'Name: beta' 'Version: 1' 'Requires-Python: ==3.13.*' > site/beta-1.dist-info/METADATA
-          uvx --from pipdeptree==4.2.21 pipdeptree --path site --warn silence --summary -o json | jq -r .min_requires_python
-          uvx --from . pipdeptree --path site --warn silence --summary -o json | jq -r .min_requires_python
-          rm -r site/alpha-1.dist-info
-          uvx --from pipdeptree==4.2.21 pipdeptree --path site --warn silence --summary -o json | jq -r .min_requires_python
-          uvx --from . pipdeptree --path site --warn silence --summary -o json | jq -r .min_requires_python
+          write() {
+            printf '%s\n' '[project]' 'name = "probe"' 'version = "0"' "dependencies = [$1]" \
+              '[tool.nab.vcs]' 'policy = "allow"' 'allowed-schemes = ["git+https"]' \
+              '[[tool.nab.vcs-sources]]' 'name = "requests"' "url = \"$REQUESTS\"" \
+              '[[tool.nab.package-rules]]' 'match = ["requests"]' 'build-policy = "build-remote"' > probe.toml
+          }
+          write '"requests[socks]"'
+          uvx --from "pipdeptree==$RELEASE" pipdeptree from-index --pyproject probe.toml || echo "exit $?"
+          write '"requests ; python_version < \"3\"", "idna"'
+          uvx --from "pipdeptree==$RELEASE" pipdeptree from-index --pyproject probe.toml || echo "exit $?"
+          uvx --from "pipdeptree==$RELEASE" --with pip python -c 'from importlib.metadata import version as v; print("nab", v("nab"), "nab-project", v("nab-project"))'
+      - name: Release and head
+        if: ${{ !cancelled() }}
+        working-directory: ${{ runner.temp }}
+        run: |
+          printf '%s\n' '# wheels live in C:\wheels\' idna > requirements.txt
+          compare() {
+            echo "### $*"
+            echo "--- release"
+            uvx -q --from "pipdeptree==$RELEASE" pipdeptree from-index "$@" || echo "exit $?"
+            echo "--- head"
+            uvx -q --from "$GITHUB_WORKSPACE" pipdeptree from-index "$@" || echo "exit $?"
+          }
+          compare "requests[socks] @ $REQUESTS"
+          compare "idna @ $IDNA ; python_version < '3'" certifi
+          compare --requirements requirements.txt certifi

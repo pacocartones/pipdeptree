@@ -47,9 +47,9 @@ jobs:
           done
           echo "passed $passed of 10"
           test "$passed" = 10
-      - name: Summary tests
+      - name: Index tests
         if: ${{ !cancelled() }}
-        run: cargo test --no-default-features --test public_api -- summar
+        run: cargo test --no-default-features --test public_api -- index::
   rust:
     if: ${{ inputs.full }}
     runs-on: ubuntu-26.04
