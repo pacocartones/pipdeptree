@@ -632,7 +632,7 @@ fn source_qualifiers(requirement: &Requirement<VerbatimUrl>, marker: Option<&str
     let extras = if names.is_empty() {
         names
     } else {
-        format!("[{names}]")
+        String::new()
     };
     marker.map_or_else(
         || extras.clone(),
