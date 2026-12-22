@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::env;
 use std::ffi::OsString;
 use std::fmt;
@@ -62,25 +62,12 @@ struct LocalSource {
     name: String,
     path: String,
     editable: bool,
-    // Each mention of one project can ask for other extras or carry another marker.
-    #[serde(skip)]
-    dependencies: BTreeSet<String>,
-}
-
-impl LocalSource {
-    fn mention(&mut self, editable: bool, qualifiers: &str) {
-        self.editable |= editable;
-        self.dependencies
-            .insert(format!("{}{qualifiers}", self.name));
-    }
 }
 
 #[derive(Clone, Debug, Serialize)]
 struct VcsSource {
     name: String,
     url: String,
-    #[serde(skip)]
-    dependency: String,
 }
 
 #[derive(Clone, Copy)]
@@ -598,8 +585,7 @@ fn parse_requirement(
         return Ok(());
     }
     if let Some(VersionOrUrl::Url(url)) = &requirement.version_or_url {
-        let qualifiers = source_qualifiers(&requirement, marker);
-        return translate_url(requirement.name.to_string(), url, &qualifiers, inputs);
+        return translate_url(requirement.name.to_string(), url, inputs);
     }
     inputs.requirements.push(with_marker(&requirement, marker));
     Ok(())
@@ -612,25 +598,6 @@ fn with_marker(requirement: &Requirement<VerbatimUrl>, marker: Option<&str>) -> 
     )
 }
 
-// The resolver finds a source by name, so the extras and the marker go on the dependency.
-fn source_qualifiers(requirement: &Requirement<VerbatimUrl>, marker: Option<&str>) -> String {
-    let names = requirement
-        .extras
-        .iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>()
-        .join(",");
-    let extras = if names.is_empty() {
-        names
-    } else {
-        format!("[{names}]")
-    };
-    marker.map_or_else(
-        || extras.clone(),
-        |marker| format!("{extras} ; {}", marker.trim()),
-    )
-}
-
 fn translate_source(raw: &str, base: &Path, inputs: &mut Inputs) -> Result<(), Error> {
     let raw = raw.trim();
     if raw.starts_with("git+") {
@@ -639,7 +606,6 @@ fn translate_source(raw: &str, base: &Path, inputs: &mut Inputs) -> Result<(), E
             inputs.vcs_sources.push(VcsSource {
                 name: name.to_string(),
                 url: raw.to_string(),
-                dependency: name.to_string(),
             });
             return Ok(());
         }
@@ -659,28 +625,18 @@ fn egg_fragment_name(url: &str) -> Option<&str> {
         .filter(|name| !name.is_empty())
 }
 
-fn translate_url(
-    name: String,
-    url: &VerbatimUrl,
-    qualifiers: &str,
-    inputs: &mut Inputs,
-) -> Result<(), Error> {
+fn translate_url(name: String, url: &VerbatimUrl, inputs: &mut Inputs) -> Result<(), Error> {
     let value = url
         .given()
         .expect("requirements parsed from user input retain their URL")
         .to_owned();
     if value.starts_with("git+") {
         validate_vcs_pin(&value)?;
-        inputs.vcs_sources.push(VcsSource {
-            dependency: format!("{name}{qualifiers}"),
-            name,
-            url: value,
-        });
+        inputs.vcs_sources.push(VcsSource { name, url: value });
         return Ok(());
     }
     if url.scheme() == "file" {
-        let path = file_url_path(&expand_env_vars(&value))?;
-        return add_local_source_path(&path, false, qualifiers, inputs);
+        return add_local_source_path(&file_url_path(&expand_env_vars(&value))?, false, inputs);
     }
     Err(Error::message(format!(
         "URL requirements are not supported by the index resolver: {name} @ {}",
@@ -709,7 +665,7 @@ fn add_local_source(
             base.join(path)
         }
     };
-    add_local_source_path(&path, editable, "", inputs)
+    add_local_source_path(&path, editable, inputs)
 }
 
 // pip's url_to_path keeps the path of a file: URL that has no authority as written, so
@@ -749,12 +705,7 @@ const fn strip_drive_slash(path: &str) -> &str {
     path
 }
 
-fn add_local_source_path(
-    path: &Path,
-    editable: bool,
-    qualifiers: &str,
-    inputs: &mut Inputs,
-) -> Result<(), Error> {
+fn add_local_source_path(path: &Path, editable: bool, inputs: &mut Inputs) -> Result<(), Error> {
     // std's canonicalize gives a \\?\ path on Windows, where "." does not resolve, so the build
     // frontend rejects backend-path = ["."]; dunce returns the plain form when one exists.
     let error = |error: std::io::Error| {
@@ -765,13 +716,13 @@ fn add_local_source_path(
     };
     let path = lexical_absolute(path).map_err(error)?;
     if let Some(&index) = inputs.local_source_indices.get(&path) {
-        inputs.local_sources[index].mention(editable, qualifiers);
+        inputs.local_sources[index].editable |= editable;
         return Ok(());
     }
     let canonical = dunce::canonicalize(&path).map_err(error)?;
     if let Some(&index) = inputs.local_source_indices.get(&canonical) {
         inputs.local_source_indices.insert(path, index);
-        inputs.local_sources[index].mention(editable, qualifiers);
+        inputs.local_sources[index].editable |= editable;
         return Ok(());
     }
     let pyproject = canonical.join("pyproject.toml");
@@ -794,7 +745,6 @@ fn add_local_source_path(
         })?;
     let index = inputs.local_sources.len();
     inputs.local_sources.push(LocalSource {
-        dependencies: BTreeSet::from([format!("{name}{qualifiers}")]),
         name,
         path: canonical.to_string_lossy().into_owned(),
         editable,
@@ -837,14 +787,9 @@ fn render_pyproject(inputs: &Inputs) -> String {
         inputs
             .local_sources
             .iter()
-            .flat_map(|source| source.dependencies.iter().cloned()),
+            .map(|source| source.name.clone()),
     );
-    dependencies.extend(
-        inputs
-            .vcs_sources
-            .iter()
-            .map(|source| source.dependency.clone()),
-    );
+    dependencies.extend(inputs.vcs_sources.iter().map(|source| source.name.clone()));
     let has_sources = !inputs.local_sources.is_empty() || !inputs.vcs_sources.is_empty();
     let indexes = inputs.indexes.clone().unwrap_or_default();
     let has_nab = !inputs.constraints.is_empty() || has_sources || !indexes.is_empty();
