@@ -84,7 +84,7 @@ jobs:
         run: |
           passed=0
           for i in $(seq 10); do
-            if tox run --skip-pkg-install -e 3.15 -- -p no:cacheprovider --color=no tests/test_cli.py -k "$FILTER"; then passed=$((passed + 1)); fi
+            if tox exec --skip-pkg-install -e 3.15 -- python -m pytest -vv -p no:cacheprovider --color=no tests/test_cli.py -k "$FILTER"; then passed=$((passed + 1)); fi
           done
           echo "passed $passed of 10"
           test "$passed" = 10

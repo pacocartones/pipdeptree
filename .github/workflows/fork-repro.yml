@@ -4,22 +4,27 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: Full sha to compare with the release
+        description: Full sha to compare with the base and the release
+        required: true
+      base_ref:
+        description: Full sha of the base
         required: true
       release:
         description: Released version to compare with
-        default: "4.2.22"
+        default: "4.2.23"
 permissions:
   contents: read
 jobs:
   repro:
     runs-on: ubuntu-26.04
-    env:
-      RELEASE: ${{ inputs.release }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [release, base, head]
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ matrix.arm == 'base' && inputs.base_ref || inputs.ref }}
           fetch-depth: 0
           persist-credentials: false
       - uses: astral-sh/setup-uv@v10.4.0
@@ -27,30 +32,26 @@ jobs:
           version: latest-known
           python-version: "3.15"
           enable-cache: false
-      - run: git log -1 --format='tested %H'
-      - name: Pinned git requirements, release and head
+      - run: git log -1 --format='checked out %H'
+      - name: Commands of the bodies
+        env:
+          FROM: ${{ matrix.arm == 'release' && format('pipdeptree=={0}', inputs.release) || '.' }}
         run: |
           FLASK=git+https://github.com/pallets/flask.git@22d924701a6ae2e4cd01e9a15bbaf3946094af65
           REQUESTS=git+https://github.com/psf/requests.git@6e83187b8feb273ed4c6cdab5efd8d54901dfab3
-          tree() {
-            echo "### $*"
-            echo "--- release"
-            uvx -q --from "pipdeptree==$RELEASE" pipdeptree from-index "$@" || echo "exit $?"
-            echo "--- head"
-            uvx -q --from . pipdeptree from-index "$@" || echo "exit $?"
-          }
+          mkdir demo
+          printf '%s\n' '[project]' 'name = "demo"' 'version = "1"' 'dependencies = ["certifi"]' '[project.optional-dependencies]' 'socks = ["pysocks"]' > demo/pyproject.toml
           printf '%s\n' "-e $FLASK#egg=flask" > editable.txt
+          uvx --from "$FROM" pipdeptree --version
+          uvx --from "$FROM" --with nab python -c 'import importlib.metadata as m; print("nab", m.version("nab"))'
+          tree() {
+            echo "### from-index $*"
+            uvx -q --from "$FROM" pipdeptree from-index "$@" || echo "exit $?"
+          }
           tree "flask @ $FLASK"
           tree --requirements editable.txt
           tree "flask[async] @ $FLASK" --depth 1
           tree "flask @ $FLASK ; python_version < '3'" idna
-          tree "requests @ $REQUESTS" 2>&1 | grep -vE "^ *[*!]|Warning|^ +(Please|By|See|or your|License|corresp|dist|_|self)|^ *$"
-      - name: Listed allowed-repos, hand-written project
-        if: ${{ !cancelled() }}
-        run: |
-          printf '%s\n' '[project]' 'name = "probe"' 'version = "0"' 'dependencies = ["flask"]' \
-            '[tool.nab.vcs]' 'policy = "allow"' 'allowed-schemes = ["git+https"]' \
-            'allowed-repos = ["https://github.com/pallets/flask.git"]' \
-            '[[tool.nab.vcs-sources]]' 'name = "flask"' \
-            'url = "git+https://github.com/pallets/flask.git@22d924701a6ae2e4cd01e9a15bbaf3946094af65"' > "$RUNNER_TEMP/probe.toml"
-          uvx -q --from "pipdeptree==$RELEASE" pipdeptree from-index --pyproject "$RUNNER_TEMP/probe.toml" || echo "exit $?"
+          tree "requests @ $REQUESTS"
+          tree "demo[socks] @ file:demo"
+          tree "demo @ file:demo ; python_version < '3'" idna
