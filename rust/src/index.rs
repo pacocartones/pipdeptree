@@ -70,8 +70,7 @@ struct LocalSource {
 impl LocalSource {
     fn mention(&mut self, editable: bool, qualifiers: &str) {
         self.editable |= editable;
-        self.dependencies
-            .insert(format!("{}{qualifiers}", self.name));
+        let _ = qualifiers;
     }
 }
 
