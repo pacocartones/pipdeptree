@@ -4,7 +4,9 @@ use std::path::Path;
 use _pipdeptree::{ProcessError, ProcessOutput};
 use rstest::rstest;
 
-use super::super::super::common::{MockProcesses, PackageSite, process_output};
+use super::super::super::common::{
+    MockProcesses, PackageSite, execute_with_runner, process_output, stdout, with_python,
+};
 use super::{COMMIT, editable_site, expect_git_remotes, freeze, git_checkout, write_editable};
 
 #[rstest]
@@ -270,30 +272,6 @@ fn reports_unreadable_git_files(#[case] content: &str, #[case] expected: &str) {
     assert!(freeze(&site, &MockProcesses::new()).starts_with(expected));
 }
 
-#[cfg(unix)]
-#[test]
-fn skips_linked_git_markers_whether_or_not_their_target_exists() {
-    let repository = tempfile::tempdir().unwrap();
-    let outside = tempfile::tempdir().unwrap();
-    std::os::unix::fs::symlink(
-        outside.path().join("missing"),
-        repository.path().join(".git"),
-    )
-    .unwrap();
-    let site = editable_site(repository.path());
-    let expected = format!(
-        "# Editable install with no version control (demo==1)\n-e {}/\n",
-        repository.path().display()
-    );
-    let missing = freeze(&site, &MockProcesses::new());
-    fs::create_dir(outside.path().join("missing")).unwrap();
-
-    assert_eq!(
-        (missing, freeze(&site, &MockProcesses::new())),
-        (expected.clone(), expected)
-    );
-}
-
 #[test]
 fn reports_checkouts_without_config() {
     let repository = tempfile::tempdir().unwrap();
@@ -432,6 +410,12 @@ enum LinkedRef {
     "git+https://host/path@",
     true
 )]
+#[case::helper(
+    GitRemote::Value("https::https://ci:token@host/path"),
+    "invalid URI",
+    false
+)]
+#[case::extra_slash(GitRemote::Value("https:///ci:token@host/path"), "invalid URI", false)]
 #[case::environment_credentials(
     GitRemote::Value("https://${USER}:${TOKEN}@host/path"),
     "git+https://${USER}:${TOKEN}@host/path@",
@@ -478,6 +462,76 @@ fn normalizes_git_remotes(#[case] source: GitRemote, #[case] expected: &str, #[c
         (frozen.starts_with("-e "), frozen.contains(expected)),
         (valid, true)
     );
+}
+
+#[cfg(unix)]
+#[rstest]
+#[case::relative(false)]
+#[case::absolute(true)]
+fn freezes_legacy_git_remotes_without_expanding_relative_links(#[case] absolute: bool) {
+    let repository = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let root = repository.path();
+    git_checkout(root, COMMIT);
+    fs::create_dir(root.join("demo-1.egg-info")).unwrap();
+    fs::write(
+        root.join("demo-1.egg-info/PKG-INFO"),
+        "Name: demo\nVersion: 1\n",
+    )
+    .unwrap();
+    let location = if absolute {
+        root.to_str().unwrap()
+    } else {
+        root.file_name().unwrap().to_str().unwrap()
+    };
+    fs::write(root.join("demo.egg-link"), location).unwrap();
+    let mut processes = MockProcesses::new();
+    expect_git_remotes(
+        &mut processes,
+        root,
+        Ok(process_output("remote.origin.url upstream")),
+    );
+
+    let output = with_python(|python| {
+        execute_with_runner(&processes, python, &["--path", location, "--freeze"], false)
+    });
+    let expected = if absolute {
+        format!("-e git+file://{location}/upstream@{COMMIT}#egg=demo")
+    } else {
+        format!("-e {location}")
+    };
+    assert_eq!(stdout(&output).lines().last(), Some(expected.as_str()));
+}
+
+#[cfg(unix)]
+#[rstest]
+#[case::checkout("", true)]
+#[case::subproject("project", false)]
+fn keeps_the_recorded_path_for_relative_remotes(#[case] target: &str, #[case] pinned: bool) {
+    let repository = tempfile::tempdir().unwrap();
+    let project = repository.path().join(target);
+    fs::create_dir_all(&project).unwrap();
+    let parent = tempfile::tempdir().unwrap();
+    let link = parent.path().join("checkout");
+    std::os::unix::fs::symlink(project, &link).unwrap();
+    git_checkout(repository.path(), COMMIT);
+    let site = editable_site(&link);
+    let mut processes = MockProcesses::new();
+    expect_git_remotes(
+        &mut processes,
+        repository.path(),
+        Ok(process_output("remote.origin.url upstream")),
+    );
+
+    let frozen = freeze(&site, &processes);
+    let expected = if pinned {
+        format!(
+            "-e git+file://{}/upstream@{COMMIT}#egg=demo",
+            link.display()
+        )
+    } else {
+        format!("-e {}/", link.display())
+    };
+    assert_eq!(frozen.lines().last(), Some(expected.as_str()));
 }
 
 #[cfg(unix)]

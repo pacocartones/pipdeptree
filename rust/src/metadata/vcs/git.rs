@@ -38,8 +38,10 @@ impl super::Vcs for Git {
         ".git"
     }
 
-    fn accepts_marker(&self, path: &Path) -> bool {
-        is_git_marker(path)
+    fn accepts_file(&self, path: &Path) -> bool {
+        path.parent()
+            .and_then(|root| data_file(root, ".git"))
+            .is_some_and(|content| content.starts_with("gitdir:"))
     }
 
     fn requirement(
@@ -60,7 +62,7 @@ impl super::Vcs for Git {
             Err(error) => return VcsResult::error("git", error),
         };
         // A relative remote uses the worktree root even when its config is shared.
-        let Some(remote) = normalize_remote(&remote, root) else {
+        let Some(remote) = normalize_remote(&remote, root, location) else {
             return VcsResult::error("git", VcsError::InvalidRemote);
         };
         // pip decodes file URLs once before splitting the revision, then Git decodes the path.
@@ -88,19 +90,6 @@ impl super::Vcs for Git {
         ROOT_INFO.with_borrow_mut(HashMap::clear);
         CONFIG_REMOTES.with_borrow_mut(HashMap::clear);
     }
-}
-
-// Like git, skip a `.git` that is neither a directory nor a `gitdir:` file. Following a link here
-// would make the root depend on whether the path it names exists.
-fn is_git_marker(marker: &Path) -> bool {
-    fs::symlink_metadata(marker).is_ok_and(|metadata| {
-        metadata.is_dir()
-            || (metadata.is_file()
-                && marker
-                    .parent()
-                    .and_then(|root| data_file(root, ".git"))
-                    .is_some_and(|content| content.starts_with("gitdir:")))
-    })
 }
 
 fn root_info(processes: &dyn ProcessRunner, root: &Path) -> RootInfo {
@@ -287,7 +276,11 @@ fn data_file(directory: &Path, name: &str) -> Option<String> {
 
 // The inspected repository's config chooses the remote, so classify it by syntax alone: probing the
 // path would let the output reveal which files exist outside the repository and where links lead.
-fn normalize_remote<'value>(value: &'value str, root: &Path) -> Option<Cow<'value, str>> {
+fn normalize_remote<'value>(
+    value: &'value str,
+    root: &Path,
+    location: &Path,
+) -> Option<Cow<'value, str>> {
     if let Some((scheme, _)) = value.split_once("://") {
         // Git passes the decoded path to the remote command for these transports.
         if ["ssh", "git", "file", "git+ssh", "ssh+git"]
@@ -306,7 +299,14 @@ fn normalize_remote<'value>(value: &'value str, root: &Path) -> Option<Cow<'valu
     // Like git, read a colon ahead of the first slash as host:path rather than a relative path.
     match value.split_once(':') {
         Some((host, _)) if !host.contains('/') => scp_remote(value),
-        _ => path_url(&root.join(value)),
+        _ => {
+            // The canonical root can disclose where a link in the recorded path points.
+            let project = dunce::canonicalize(location).ok()?;
+            let depth = project.strip_prefix(root).ok()?.components().count();
+            let recorded = location.ancestors().nth(depth)?;
+            (dunce::canonicalize(recorded).ok()? == root)
+                .then(|| path_url(&recorded.join(value)))?
+        }
     }
     .map(Cow::Owned)
 }

@@ -55,7 +55,8 @@ Pass at least one source. Each edge shows the range its parent requires and the 
 for example ``[required: <5,>=4, candidate: 4.15.1]``. An unrestricted dependency reads ``required: Any``. A package
 may appear more than once under the same parent when several active requirements declare it. ``--json`` and
 ``--json-tree`` include each requirement's marker and extra information in a ``declaration`` object. These values come
-from the selected resolve, not packages installed on your machine.
+from the selected resolve, not packages installed on your machine. pipdeptree replaces control characters other than
+tabs with U+FFFD in these fields.
 
 Nab caches index responses and package metadata for repeat runs. ``from-index`` uses ``NAB_CACHE_DIR`` when set, then
 ``$XDG_CACHE_HOME/nab`` or ``~/.cache/nab``. A relative ``XDG_CACHE_HOME`` is ignored. Set ``NAB_CACHE_DIR`` to keep the
@@ -573,7 +574,8 @@ subcommand omits them:
 The same holds for ``--computed`` (``-c``) and the environment-inspection options (``--python``, ``--path``,
 ``-l``/``-u``): a lock has no ``METADATA`` file, no on-disk sizes and no environment to point at.
 
-A missing lock file stops the command with a message and exit code 1:
+Pass a regular file. ``from-lock`` rejects a symbolic link at the final path component without reading its target.
+A symbolic link there or a missing lock file stops the command with exit code 1:
 
 .. code-block:: console
 
@@ -972,11 +974,13 @@ The size sums the regular files a distribution's ``RECORD`` lists. A row counts 
 following symbolic links, inside the installation prefix that holds the site directory: ``<prefix>`` for
 ``<prefix>/lib/pythonX.Y/site-packages`` and ``<prefix>/Lib/site-packages``, ``PythonXY`` for a Windows user site
 ``PythonXY/site-packages``, and the scanned directory itself for any other layout, such as ``pip install --target``. A
-``RECORD`` that is not a regular file or is larger than 16 MiB counts as zero.
+``RECORD`` that is not a regular file or is larger than 16 MiB counts as zero. Leading ``..`` components in a relative
+row can reach the prefix. A row that climbs higher or uses ``..`` after a directory name adds nothing. An absolute path
+counts when it starts and ends inside the prefix.
 
 Console scripts under ``bin`` or ``Scripts`` and data files under ``share`` therefore count, while absolute paths and
-links that leave the prefix add nothing. A dist-info directory linked in from elsewhere, as in a Nix profile, also
-counts files under the prefix of its real location.
+links that leave the prefix add nothing. A Nix profile can link to a dist-info directory with the same name in
+another installation. Its files also count unless its prefix is an ancestor of the scanned installation.
 
 Unique dependencies are transitive: if removing a package would orphan a dependency, and that orphaned dependency
 would in turn orphan its own dependencies, the renderer counts all of them. Rich output marks unique dependencies

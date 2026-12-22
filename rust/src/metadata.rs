@@ -6,7 +6,7 @@ use serde::Serialize;
 use std::fmt::Write as _;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::str::FromStr;
 use std::sync::OnceLock;
 
@@ -331,31 +331,37 @@ impl Package {
         // RECORD rows come from whoever built the distribution, so a row counts only when it
         // resolves to a regular file inside the installation. pip records console scripts and data
         // files relative to the site directory (`../../../bin/demo`), so the boundary is the prefix
-        // that holds the site directory. A dist-info linked in from elsewhere (Nix profiles,
-        // symlink farms) keeps its files under the prefix of its real location.
-        let prefixes = [
-            site.canonicalize().ok(),
-            metadata_dir
-                .canonicalize()
-                .ok()
-                .and_then(|directory| directory.parent().map(Path::to_path_buf)),
-        ]
-        .into_iter()
-        .flatten()
-        .map(|site| Self::installation_prefix(&site).to_path_buf())
-        .collect::<Vec<_>>();
-        let inside = |path: &Path| prefixes.iter().any(|prefix| path.starts_with(prefix));
+        // that holds the site directory. A Nix profile can link to the same dist-info in a
+        // separate installation, but a link must never widen the prefix to an ancestor.
+        let location = site.canonicalize().ok();
+        let prefix = location.as_deref().map(Self::installation_prefix);
+        let linked = metadata_dir.canonicalize().ok();
+        let linked_prefix = linked
+            .as_deref()
+            .filter(|directory| directory.file_name() == metadata_dir.file_name())
+            .and_then(Path::parent)
+            .map(Self::installation_prefix)
+            .filter(|linked| prefix.is_some_and(|prefix| !prefix.starts_with(linked)));
+        let inside = |path: &Path| {
+            prefix
+                .into_iter()
+                .chain(linked_prefix)
+                .any(|root| path.starts_with(root))
+        };
         // A distribution has far fewer directories than files: resolve each directory once and
         // resolve a file on its own only when it is a link.
         let mut directories = HashMap::<PathBuf, Option<PathBuf>>::new();
         let mut link_sizes = HashMap::new();
+        let site = std::path::absolute(site).ok();
+        let record_prefix = site.as_deref().map(Self::installation_prefix);
         csv::ReaderBuilder::new()
             .has_headers(false)
             .from_reader(record.as_bytes())
             .records()
             .filter_map(Result::ok)
             .filter_map(|row| {
-                let path = site.join(row.get(0)?);
+                let path =
+                    Self::record_path(site.as_deref()?, record_prefix?, Path::new(row.get(0)?))?;
                 let parent = path.parent()?;
                 if !directories.contains_key(parent) {
                     let resolved = parent
@@ -376,6 +382,25 @@ impl Package {
                 })
             })
             .sum()
+    }
+
+    // pip uses leading .. for scripts. Resolve those against the known site before any
+    // filesystem lookup, so a row cannot leave the prefix and come back through another path.
+    fn record_path(site: &Path, prefix: &Path, row: &Path) -> Option<PathBuf> {
+        let (mut base, relative) = if row.is_absolute() {
+            (prefix, row.strip_prefix(prefix).ok()?)
+        } else {
+            (site, row)
+        };
+        let mut components = relative.components();
+        while components.as_path().starts_with("..") && base != prefix {
+            base = base.parent()?;
+            components.next();
+        }
+        components
+            .clone()
+            .all(|component| matches!(component, Component::Normal(_) | Component::CurDir))
+            .then(|| base.join(components.as_path()))
     }
 
     // lib/pythonX.Y/site-packages (POSIX, Debian dist-packages, PyPy, macOS user site),

@@ -16,8 +16,8 @@ impl super::Vcs for Hg {
         ".hg"
     }
 
-    fn accepts_marker(&self, path: &Path) -> bool {
-        path.exists()
+    fn accepts_file(&self, _path: &Path) -> bool {
+        true
     }
 
     fn requirement(
@@ -27,6 +27,9 @@ impl super::Vcs for Hg {
         package: &str,
         root: &Path,
     ) -> VcsResult {
+        if root.join(".hg/dirstate").is_symlink() {
+            return VcsResult::error("hg", VcsError::NoRemote);
+        }
         let commit = match required_command(processes, &["parents", "--template={node}"], root) {
             Ok(commit) => commit,
             Err(error) => return VcsResult::error("hg", error),
@@ -69,7 +72,13 @@ fn default_path(root: &Path) -> Option<String> {
             remote = Some(path.trim().to_string());
         }
     }
-    remote.filter(|remote| !remote.is_empty())
+    // A list can begin with a local path and put credentials in a later URL.
+    remote.filter(|remote| {
+        !remote.is_empty()
+            && !remote
+                .split_once(',')
+                .is_some_and(|(_, tail)| tail.contains("://"))
+    })
 }
 
 fn required_command(

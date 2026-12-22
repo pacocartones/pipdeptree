@@ -35,6 +35,22 @@ fn freezes_hg_repositories(#[case] hgrc: &str) {
     );
 }
 
+#[rstest]
+#[case::remote("https://one/repo")]
+#[case::local("/repo")]
+fn omits_hg_remote_lists(#[case] first: &str) {
+    let repository = tempfile::tempdir().unwrap();
+    write_hgrc(
+        repository.path(),
+        &format!("[paths]\ndefault = {first}, https://ci:token@two/repo\ndefault:multi-urls = yes"),
+    );
+
+    let frozen = freeze_hg(repository.path(), Ok(process_output("abc")));
+
+    assert!(frozen.starts_with("# Editable hg install"));
+    assert!(!frozen.contains("token"));
+}
+
 #[test]
 fn freezes_hg_local_branch_selectors() {
     let repository = tempfile::tempdir().unwrap();
@@ -145,16 +161,14 @@ fn ignores_oversized_hgrc() {
 }
 
 #[cfg(unix)]
-#[rstest]
-#[case::hgrc("hgrc", ".hg/hgrc")]
-#[case::hg_directory("", ".hg")]
-fn ignores_linked_hgrc(#[case] target: &str, #[case] link: &str) {
+#[test]
+fn ignores_linked_hgrc() {
     let outside = tempfile::tempdir().unwrap();
     fs::write(outside.path().join("hgrc"), REMOTE).unwrap();
     let repository = tempfile::tempdir().unwrap();
-    let link = repository.path().join(link);
+    let link = repository.path().join(".hg/hgrc");
     fs::create_dir_all(link.parent().unwrap()).unwrap();
-    std::os::unix::fs::symlink(outside.path().join(target), link).unwrap();
+    std::os::unix::fs::symlink(outside.path().join("hgrc"), link).unwrap();
 
     assert!(
         freeze_hg(repository.path(), Ok(process_output("abc")))
@@ -188,4 +202,22 @@ enum HgRemote {
     Absolute,
     MissingAbsolute,
     Value(&'static str),
+}
+
+#[cfg(unix)]
+#[test]
+fn skips_hg_with_a_linked_dirstate() {
+    let repository = tempfile::tempdir().unwrap();
+    write_hgrc(repository.path(), REMOTE);
+    fs::write(repository.path().join("state"), "").unwrap();
+    std::os::unix::fs::symlink("../state", repository.path().join(".hg/dirstate")).unwrap();
+    let site = editable_site(repository.path());
+
+    assert_eq!(
+        freeze(&site, &MockProcesses::new()),
+        format!(
+            "# Editable hg install with no remote (demo==1)\n-e {}/\n",
+            repository.path().display()
+        )
+    );
 }

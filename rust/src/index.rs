@@ -10,6 +10,7 @@ use pep508_rs::{PackageName, Requirement, VerbatimUrl, VersionOrUrl, expand_env_
 use percent_encoding::percent_decode_str;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::{PyAnyMethods, PyModule};
+use pyo3::pybacked::PyBackedStr;
 use pyo3::types::{
     IntoPyDict, PyDict, PyDictMethods, PyList, PyListMethods, PyStringMethods, PyTuple,
 };
@@ -355,6 +356,12 @@ fn without_credentials(url: String) -> String {
                 .expect("a URL with credentials has a host");
             parsed.into()
         }
+        // The HTTP client also accepts IPv6 zone identifiers, which url rejects.
+        Err(_) if let Some((scheme, rest)) = url.split_once("://") => {
+            let (authority, tail) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+            let host = authority.rsplit('@').next().unwrap();
+            format!("{scheme}://{host}{tail}")
+        }
         _ => url,
     }
 }
@@ -418,7 +425,8 @@ fn parse_requirements_file(
             location.line = index + 1;
         }
         let line = raw_line.trim();
-        if line.ends_with('\\') {
+        // pip never continues a comment line.
+        if line.ends_with('\\') && !line.starts_with('#') {
             logical.push_str(line.trim_end_matches('\\').trim_end());
             logical.push(' ');
             continue;
@@ -613,7 +621,7 @@ fn translate_source(raw: &str, base: &Path, inputs: &mut Inputs) -> Result<(), E
         }
         return Err(Error::message(format!(
             "VCS requirement needs an explicit name (use 'name @ git+...' or '#egg=name'): {}",
-            printable(raw)
+            printable(&without_credentials(raw.to_string()))
         )));
     }
     add_local_source(raw, base, false, inputs)
@@ -642,7 +650,7 @@ fn translate_url(name: String, url: &VerbatimUrl, inputs: &mut Inputs) -> Result
     }
     Err(Error::message(format!(
         "URL requirements are not supported by the index resolver: {name} @ {}",
-        printable(&value)
+        printable(&without_credentials(value))
     )))
 }
 
@@ -772,7 +780,7 @@ fn validate_vcs_pin(url: &str) -> Result<(), Error> {
     }) {
         return Err(Error::message(format!(
             "VCS requirement must be pinned to a full commit sha: {}",
-            printable(url)
+            printable(&without_credentials(url.to_string()))
         )));
     }
     Ok(())
@@ -968,22 +976,27 @@ fn adapt_result(result: &pyo3::Bound<'_, pyo3::PyAny>) -> Result<Discovered, Err
             for record in records.try_iter()? {
                 let record = record?;
                 found = true;
-                let requirement_text = record.getattr("requirement_text")?.extract()?;
-                let dependency_specifier = record.getattr("dependency_specifier")?.extract()?;
-                let requirement_condition = record.getattr("requirement_condition")?.extract()?;
-                let dependency_extras = record.getattr("dependency_extras")?.extract()?;
-                let for_parent_extras = record.getattr("required_for_parent_extras")?.extract()?;
-                let without_parent_value = record.getattr("required_without_parent_extras")?;
-                let without_parent = without_parent_value.extract()?;
+                let text = |field: &str| -> PyResult<String> {
+                    Ok(printable(&record.getattr(field)?.extract::<PyBackedStr>()?))
+                };
+                let extras = |field: &str| -> PyResult<Vec<String>> {
+                    let values = record.getattr(field)?.try_iter()?;
+                    values
+                        .map(|extra| Ok(printable(&extra?.extract::<PyBackedStr>()?)))
+                        .collect()
+                };
+                let condition: Option<PyBackedStr> =
+                    record.getattr("requirement_condition")?.extract()?;
+                let without_parent = record.getattr("required_without_parent_extras")?;
                 edges.push(ResolvedEdge {
                     child: child.clone(),
                     declaration: Some(ResolvedDeclaration {
-                        requirement_text,
-                        dependency_specifier,
-                        requirement_condition,
-                        dependency_extras,
-                        required_for_parent_extras: for_parent_extras,
-                        required_without_parent_extras: without_parent,
+                        requirement_text: text("requirement_text")?,
+                        dependency_specifier: text("dependency_specifier")?,
+                        requirement_condition: condition.as_deref().map(printable),
+                        dependency_extras: extras("dependency_extras")?,
+                        required_for_parent_extras: extras("required_for_parent_extras")?,
+                        required_without_parent_extras: without_parent.extract()?,
                     }),
                 });
             }

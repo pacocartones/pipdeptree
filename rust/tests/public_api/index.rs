@@ -190,6 +190,31 @@ fn preserves_active_declarations_in_json() {
     );
 }
 
+#[rstest]
+#[case::flat("json")]
+#[case::tree("json-tree")]
+fn replaces_controls_in_index_declarations(#[case] format: &str) {
+    let output = resolved_output(&["-p", "parent", "-o", format, "from-index", "controls"]);
+    let entries: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let declaration = entries
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|entry| entry["dependencies"][0].get("declaration"))
+        .unwrap();
+
+    assert_eq!(
+        (
+            &declaration["requirement_text"],
+            &declaration["requirement_condition"]
+        ),
+        (
+            &json!("child; sys_platform != \"other\u{fffd}\u{fffd}os\""),
+            &json!("sys_platform != \"other\u{fffd}\u{fffd}os\""),
+        )
+    );
+}
+
 #[test]
 fn leaves_unrecorded_edges_without_a_required_version() {
     let output = resolved_output(&["--warn", "silence", "--json", "from-index", "parent[empty]"]);
@@ -541,7 +566,7 @@ fn parses_pip_requirement_file_syntax() {
     fs::write(directory.path().join("nested.txt"), "nested-package\n").unwrap();
     fs::write(
         directory.path().join("requirements.txt"),
-        "-rnested.txt\nparent\t# tab comment\n",
+        "-rnested.txt\n# wheels live in C:\\wheels\\\nparent\t# tab comment\n",
     )
     .unwrap();
     let capture = directory.path().join("capture.txt");
@@ -969,6 +994,11 @@ fn names_the_malformed_project() {
     &["--index-url", "https://user:secret@override.example/simple"],
     "[('primary', 'https://override.example/simple')]"
 )]
+#[case::scoped_ipv6(
+    "",
+    &["--index-url", "http://ci:secret@[fe80::1%25lo]:9000/simple"],
+    "[('primary', 'http://[fe80::1%25lo]:9000/simple')]"
+)]
 fn resolves_pyproject_indexes(
     #[case] tool_config: &str,
     #[case] index_args: &[&str],
@@ -1222,6 +1252,18 @@ fn reports_missing_resolver_module() {
 #[case::unsupported_uppercase_scheme(
     &["from-index", "GIT+https://example.com/demo.git#egg=demo"],
     "URL requirements are not supported by the index resolver: GIT+https://example.com/demo.git#egg=demo"
+)]
+#[case::unnamed_vcs_credentials(
+    &["from-index", "git+https://ci:secret@example.com/demo.git"],
+    "): git+https://example.com/demo.git"
+)]
+#[case::unpinned_vcs_credentials(
+    &["from-index", "demo @ git+https://ci:secret@example.com/demo.git@tag"],
+    "full commit sha: git+https://example.com/demo.git@tag"
+)]
+#[case::named_url_credentials(
+    &["from-index", "demo @ https://ci:secret@example.com/demo.whl"],
+    "resolver: demo @ https://example.com/demo.whl"
 )]
 #[case::unnamed_vcs(
     &["from-index", "git+https://example.com/demo.git"],

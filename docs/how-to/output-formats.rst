@@ -23,12 +23,12 @@ Unicode box-drawing tree:
     ├── pluggy [required: >=1.5,<2, installed: 1.6.0]
     └── Pygments [required: >=2.7.2, installed: 2.20.0]
 
-Each tree lists a package's dependencies once per top-level package. A later line for the same package, reached with the
-same extras, ends in ``(*)``: its dependencies appear above, under its first line. A line that closes a dependency cycle
-ends in ``(*)`` too, since the package it names is one of its own ancestors. If that line requests an extra that adds
-dependencies the ancestor's line does not list, such as ``dask[complete]`` below ``dask``, it lists them instead. A
-package without dependencies does not get the marker. ``rich`` uses the same marker, and ``freeze`` keeps the line
-without it, so the output stays a valid requirements file.
+Each tree lists a package's dependencies once per top-level package. When another requirement for the same package
+requests different extras, the tree lists only the dependencies those extras add. This also applies when a package
+requires an extra of itself, such as ``dask[complete]`` below ``dask``.
+
+If all the dependencies already appear above, the line ends in ``(*)``. A package without dependencies gets no marker.
+``rich`` uses the same marker. ``freeze`` omits it so the output stays a valid requirements file.
 
 When ``--depth`` cuts a package's first listing short, a later line with more levels left below it lists its
 dependencies again.
@@ -113,6 +113,10 @@ copied into a temporary git directory first, since git reads those only with a r
 which paths they name, and the repository root is always the directory that holds ``.git``. A ``HEAD`` that names a
 ref outside ``refs/``, a ref that leads out of the git directory, or a linked worktree of a reftable repository leaves
 the install without a commit.
+
+Freeze expands a relative Git remote from the checkout path recorded by the installer. It keeps symbolic links in
+that path. If a link skips the checkout root or a legacy ``.egg-link`` gives only a relative path, freeze writes the
+editable path without a commit. Expanding either path would reveal the link target or the working directory.
 
 json
 ----
@@ -266,8 +270,8 @@ Where the text tree ends a line in ``(*)``, the object carries ``"repeated": tru
 mermaid
 -------
 
-`Mermaid <https://mermaid.js.org>`_ flowchart diagram. Quotes, ``#``, ``&``, ``<``, ``>``, backticks and control
-characters in node labels appear as `entity codes
+`Mermaid <https://mermaid.js.org>`_ flowchart diagram. Quotes, ``#``, ``&``, ``%``, ``<``, ``>``, backticks, control
+characters and Unicode line and paragraph separators in node labels appear as `entity codes
 <https://mermaid.js.org/syntax/flowchart.html#entity-codes-to-escape-characters>`_ such as ``#34;``. A package whose
 name is empty or holds characters other than ASCII letters, digits, ``-``, ``_`` and ``.`` gets a ``package_<n>`` node
 id, and so does one that Mermaid would read as starting with a keyword, such as ``class-resolver`` or ``0end``:
@@ -307,8 +311,8 @@ This renders as:
 graphviz
 --------
 
-The Graphviz renderer supports DOT source and rendered formats such as PDF, PNG and SVG. DOT source needs no external
-program:
+The Graphviz renderer supports DOT source and rendered formats such as PDF, PNG and SVG. In labels, pipdeptree writes
+``&`` as ``&amp;`` so ``dot`` displays character references as written. DOT source needs no external program:
 
 .. code-block:: console
 
