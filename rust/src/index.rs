@@ -627,7 +627,7 @@ fn source_qualifiers(requirement: &Requirement<VerbatimUrl>, marker: Option<&str
     };
     marker.map_or_else(
         || extras.clone(),
-        |marker| format!("{extras} ; {}", marker.trim()),
+        |_| extras.clone(),
     )
 }
 
