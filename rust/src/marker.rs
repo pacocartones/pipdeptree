@@ -160,7 +160,7 @@ fn apply(operands: &mut Vec<Option<Marker>>, operator: Operator) {
 
 // Whether a comparison reads `"name" in extras` or `"name" not in dependency_groups`.
 fn compares_selection(comparison: &str) -> bool {
-    ['"', '\''].into_iter().any(|quote| {
+    ['\''].into_iter().any(|quote| {
         comparison
             .strip_prefix(quote)
             .and_then(|name| name.split_once(quote))
