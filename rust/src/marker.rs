@@ -56,7 +56,7 @@ impl Marker {
                 rest = inner.trim_start();
             }
             let (comparison, tail) = rest.split_at(comparison_end(rest));
-            operands.push(if lock && compares_selection(comparison) {
+            operands.push(if (lock || environment.is_some()) && compares_selection(comparison) {
                 Some(Self::ALWAYS)
             } else {
                 MarkerExpression::from_str(comparison)
