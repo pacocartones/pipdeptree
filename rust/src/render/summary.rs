@@ -276,7 +276,6 @@ fn direct_dependencies(graph: &Graph) -> usize {
             graph
                 .expanded_children(index)
                 .filter_map(|dependency| dependency.target)
-                .filter(move |target| *target != index)
         })
         .collect::<HashSet<_>>()
         .len();
