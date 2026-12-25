@@ -12,8 +12,8 @@ jobs:
       matrix:
         include:
           - {leg: base, sha: a42e9fd3ed77341ad9fa706077a7e3740986c59f}
-          - {leg: lock, sha: 33cc663f27775df171df054f0767694bd92377f7}
-          - {leg: self, sha: 8b1f7b4fcf05547cba55224cd580ccaba82233f2}
+          - {leg: lock, sha: a27550bab6403d5232cd1cfb1545b793f45fd6cc}
+          - {leg: self, sha: 3d46bd190876984a679755f8de815ca2640987fd}
     steps:
       - uses: actions/checkout@v7.0.1
         with:

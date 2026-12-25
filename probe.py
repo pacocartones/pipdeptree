@@ -138,6 +138,12 @@ summary("dask alone (-p)", dask, "-p", "dask[complete]")
 code, _, err = tool(*dask, "-w", "fail")
 line("dask: --warn fail", [code, re.findall(r"=> .*|\[required.*", err)[:4]])
 
+frame_app = project("frame-app", 'dependencies = ["dask[dataframe]"]')
+frame = venv("frame", frame_app)
+both("dask[dataframe]", frame, "frame-app", "dask")
+summary("dask[dataframe] alone (-p)", frame, "-p", "dask[dataframe]")
+summary("dask[dataframe] alone (uninstalled app)", frame, "-e", "frame-app", "-p", "dask[dataframe]")
+
 # Hand-made metadata.
 SELF = ["Name: dask", "Version: 1", "Requires-Dist: array; extra == 'array'", "Requires-Dist: dask[array]; extra == 'complete'"]
 fake = {"app-1.dist-info": ["Name: app", "Version: 1", "Requires-Dist: dask[complete]"], "dask-1.dist-info": SELF,
@@ -210,6 +216,20 @@ split.write_text('lock-version = "1.0"\n[[packages]]\nname = "root"\nversion = "
                            for v, op in (("2.3", ">="), ("2.2", "<"))))
 code, out, err = tool("from-lock", split)
 line("lock, one package per Python version", [code, out])
+# A second evaluator: packaging, with every group and extra of the lock selected.
+venv("oracle", "packaging>=25")
+ORACLE = """
+import sys, tomllib, json
+from packaging.markers import Marker
+from packaging.utils import canonicalize_name
+lock = tomllib.load(open(sys.argv[1], "rb"))
+env = {"extras": frozenset(lock.get("extras", [])), "dependency_groups": frozenset(lock.get("dependency-groups", []) + lock.get("default-groups", []))}
+print(json.dumps(sorted(canonicalize_name(p["name"]) for p in lock["packages"] if "marker" not in p or Marker(p["marker"]).evaluate(env, context="lock_file"))))
+"""
+for path in sorted(Path(sys.argv[3]).glob("*.toml")):
+    expected = json.loads(must(WORK / "oracle/bin/python", "-c", ORACLE, path))
+    got = sorted(e["package"]["key"] for e in json.loads(tool("from-lock", path, "-o", "json")[1]))
+    line(f"real lock {path.stem}: against packaging", [len(expected), len(got), sorted(set(expected) ^ set(got))])
 for path in sorted(Path(sys.argv[3]).glob("*.toml")):
     code, out, err = tool("from-lock", path, "-o", "json")
     names = [e["package"]["key"] for e in json.loads(out)] if code == 0 else []
