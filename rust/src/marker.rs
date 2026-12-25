@@ -168,7 +168,6 @@ fn compares_selection(comparison: &str) -> bool {
                 matches!(
                     *rest.split_whitespace().collect::<Vec<_>>(),
                     ["in", "extras" | "dependency_groups"]
-                        | ["not", "in", "extras" | "dependency_groups"]
                 )
             })
     })
