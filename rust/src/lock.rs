@@ -78,6 +78,14 @@ pub fn load(path: &Path, marker: &MarkerEnvironment) -> Result<Discovered, Error
         )));
     }
     // A lock may hold several entries per package, disambiguated by their environment marker.
+    let silent = packages
+        .iter()
+        .filter(|package| {
+            !applies(package.marker.as_deref(), marker)
+                && applied_before(package.marker.as_deref(), marker)
+        })
+        .filter_map(|package| package.name.as_deref().map(canonicalize_name))
+        .collect::<std::collections::HashSet<_>>();
     let packages = packages
         .into_iter()
         .filter(|package| applies(package.marker.as_deref(), marker))
@@ -103,6 +111,10 @@ pub fn load(path: &Path, marker: &MarkerEnvironment) -> Result<Discovered, Error
             let requires = package
                 .dependencies
                 .iter()
+                .filter(|dependency| {
+                    let name = canonicalize_name(&dependency.name);
+                    versions.contains_key(&name) || !silent.contains(&name)
+                })
                 .map(|dependency| {
                     versions
                         .get(&canonicalize_name(&dependency.name))
@@ -147,5 +159,11 @@ fn applies(marker: Option<&str>, environment: &MarkerEnvironment) -> bool {
     // An unparsable marker cannot be shown to exclude the package, so the entry stays.
     marker.is_none_or(|marker| {
         Marker::parse_lock(marker, environment).is_none_or(|marker| marker.applies)
+    })
+}
+
+fn applied_before(marker: Option<&str>, environment: &MarkerEnvironment) -> bool {
+    marker.is_none_or(|marker| {
+        Marker::parse(marker, Some(environment)).is_none_or(|marker| marker.applies)
     })
 }
