@@ -57,7 +57,7 @@ impl Marker {
             }
             let (comparison, tail) = rest.split_at(comparison_end(rest));
             operands.push(if lock && compares_selection(comparison) {
-                Some(Self::ALWAYS)
+                Some(Self::constant(false))
             } else {
                 MarkerExpression::from_str(comparison)
                     .ok()?
