@@ -644,8 +644,8 @@ impl Graph {
                 .filter(|component| {
                     component.len() > 1
                         || self
-                            .expanded_children(component[0])
-                            .any(|dependency| dependency.target == Some(component[0]))
+                            .active_targets(component[0])
+                            .any(|child| child == component[0])
                 })
                 .collect()
         })
