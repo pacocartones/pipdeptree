@@ -272,12 +272,8 @@ fn max_depth(graph: &Graph) -> usize {
 fn direct_dependencies(graph: &Graph) -> usize {
     let transitive = graph
         .visible_indices()
-        .flat_map(|index| {
-            graph
-                .expanded_children(index)
-                .filter_map(|dependency| dependency.target)
-                .filter(move |target| *target != index)
-        })
+        .flat_map(|index| graph.expanded_children(index))
+        .filter_map(|dependency| dependency.target)
         .collect::<HashSet<_>>()
         .len();
     graph.visible_indices().count() - transitive
