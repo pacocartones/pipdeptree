@@ -167,7 +167,7 @@ fn compares_selection(comparison: &str) -> bool {
             .is_some_and(|(_, rest)| {
                 matches!(
                     *rest.split_whitespace().collect::<Vec<_>>(),
-                    ["in", "extras" | "dependency_groups"]
+                    ["in", _]
                         | ["not", "in", "extras" | "dependency_groups"]
                 )
             })
