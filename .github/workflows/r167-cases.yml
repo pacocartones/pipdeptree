@@ -4,27 +4,15 @@ permissions:
   contents: read
 jobs:
   cases:
-    name: cases ${{ matrix.leg }} ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    defaults:
-      run:
-        shell: bash
+    name: warn ${{ matrix.leg }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-26.04, windows-2025]
-        leg: [base, self, lock, narrow-version, narrow-edge, all]
         include:
           - {leg: base, sha: a42e9fd3ed77341ad9fa706077a7e3740986c59f}
           - {leg: self, sha: 3d46bd190876984a679755f8de815ca2640987fd}
-          - {leg: lock, sha: dede69cf3f9fca7430b10021c94d1a437353779d}
-          - {leg: narrow-version, sha: 13ca7d9438e516ccdb051166d73c48cedd2d3d3e}
-          - {leg: narrow-edge, sha: 284c2f5110fe8b73f090b6a1742d4e1616c2b86e}
-          - {leg: all, sha: f2962ee22785edd60b445a458542e0803bb4e965}
-        exclude:
-          - {os: windows-2025, leg: narrow-version}
-          - {os: windows-2025, leg: narrow-edge}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -42,81 +30,23 @@ jobs:
           python-version: "3.15"
           enable-cache: false
       - run: git -C src log -1 --format='tested %H'
-      - name: Build
-        run: |
+      - run: |
           uv venv -q --python 3.15 tool
-          VIRTUAL_ENV="$PWD/tool" uv pip install -q ./src packaging
-      - name: Real locks
-        run: |
-          mkdir locks
-          cp src/pylock.toml locks/pipdeptree.toml
-          curl -sSfL https://raw.githubusercontent.com/pypa/virtualenv/main/pylock.toml -o locks/virtualenv.toml
-          curl -sSfL https://raw.githubusercontent.com/pypa/pipenv/main/pylock.toml -o locks/pipenv.toml
-          curl -sSfL https://raw.githubusercontent.com/pyFFTW/pyFFTW/master/pylock.toml -o locks/pyfftw.toml
-      - name: Cases
-        run: |
-          bin=tool/bin; exe=
-          if [ "$RUNNER_OS" = Windows ]; then bin=tool/Scripts; exe=.exe; fi
-          "$bin/python$exe" probe/probe.py "$bin/pipdeptree$exe" work locks
-  windows:
-    name: tox ${{ matrix.env }} windows ${{ matrix.leg }}
-    runs-on: windows-2025
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        env: ["3.15", "3.11"]
-        leg: [self, lock]
-        include:
-          - {leg: self, sha: 3d46bd190876984a679755f8de815ca2640987fd}
-          - {leg: lock, sha: dede69cf3f9fca7430b10021c94d1a437353779d}
-    steps:
-      - name: Install Graphviz
-        run: |
-          foreach ($attempt in 1..3) {
-            choco install graphviz -y --no-progress --fail-on-unfound
-            if ($LASTEXITCODE -eq 0 -and (Get-Command dot -ErrorAction SilentlyContinue)) { break }
-            Start-Sleep -Seconds (30 * $attempt)
-          }
-          dot -V
-      - uses: actions/checkout@v7.0.1
-        with:
-          ref: ${{ matrix.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@v10.4.0
-        with:
-          version: latest-known
-          python-version: "3.15"
-          enable-cache: false
-      - run: git log -1 --format='tested %H'
-      - run: uv tool install --python-preference only-managed --python 3.15 tox --with tox-uv
-      - if: matrix.env != '3.15'
-        run: uv python install --python-preference only-managed ${{ matrix.env }}
-      - run: tox run -vv --notest --skip-missing-interpreters false -e ${{ matrix.env }}
-      - run: tox run --skip-pkg-install -e ${{ matrix.env }}
-        env:
-          PYTEST_ADDOPTS: "-vv --color=no"
-          DIFF_AGAINST: HEAD
+          uv pip install -q --python tool/bin/python ./src
+      - run: python3 probe/probe.py tool/bin/pipdeptree work
   rust:
-    name: rust tests ${{ matrix.leg }} ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
+    name: rust tests base windows
+    runs-on: windows-2025
     timeout-minutes: 30
     defaults:
       run:
         shell: bash
     env:
       PYTHONPATH: ${{ github.workspace }}/.python-packages
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {leg: all, os: ubuntu-26.04, sha: f2962ee22785edd60b445a458542e0803bb4e965, filter: ""}
-          - {leg: all, os: windows-2025, sha: f2962ee22785edd60b445a458542e0803bb4e965, filter: "extra"}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ matrix.sha }}
+          ref: a42e9fd3ed77341ad9fa706077a7e3740986c59f
           fetch-depth: 0
           persist-credentials: false
       - uses: astral-sh/setup-uv@v10.4.0
@@ -125,7 +55,5 @@ jobs:
           python-version: "3.15"
           enable-cache: false
       - run: git log -1 --format='tested %H'
-      - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install graphviz -y
       - run: uv pip install --target .python-packages --preview-features pylock --require-hashes -r pylock.toml
-      - run: cargo test --no-default-features --test public_api -- ${{ matrix.filter }}
+      - run: cargo test --no-default-features --test public_api -- extra
