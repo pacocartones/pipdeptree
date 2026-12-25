@@ -549,7 +549,6 @@ impl Graph {
         self.expanded_children_cache()[index]
             .iter()
             .filter_map(move |slot| self.nodes[index].dependencies[*slot].target)
-            .filter(move |target| *target != index)
     }
 
     pub fn roots(&self, reverse: bool, list_all: bool) -> Vec<usize> {
